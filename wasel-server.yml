@@ -1,0 +1,93 @@
+# واصل - نظام التوصيل، نسخة التجربة ببيانات وهمية
+# مشروع مستقل في مدير الحاويات باسم wasel، ومنفذ خارجي واحد 8150.
+# شبكة وقاعدة بيانات ومجلدات خاصة به، وحدود للذاكرة، فلا يمس أي مشروع آخر.
+# كلمات السر تولَّد على الخادم نفسه، ولا يوجد أي سر في هذا الملف.
+name: wasel
+services:
+  wasel-secrets:
+    image: alpine:3.20
+    container_name: wasel-secrets
+    restart: "no"
+    networks: [wasel_net]
+    volumes: ["wasel_secrets:/secrets"]
+    command:
+      - sh
+      - -c
+      - |
+        for n in db app; do
+          [ -s /secrets/$$n ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$n
+        done
+        chmod 444 /secrets/*; echo "secrets ready"
+
+  wasel-db:
+    image: postgres:17-alpine
+    container_name: wasel-db
+    restart: unless-stopped
+    networks: [wasel_net]
+    mem_limit: 384m
+    depends_on:
+      wasel-secrets: { condition: service_completed_successfully }
+    environment:
+      POSTGRES_USER: wasel_owner
+      POSTGRES_DB: wasel
+      POSTGRES_PASSWORD_FILE: /run/secrets-wasel/db
+    volumes:
+      - wasel_pgdata:/var/lib/postgresql/data
+      - wasel_secrets:/run/secrets-wasel:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U wasel_owner -d wasel"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    logging: &logs
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
+
+  wasel-app:
+    image: node:22-alpine
+    container_name: wasel-app
+    restart: unless-stopped
+    networks: [wasel_net]
+    mem_limit: 512m
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      wasel-db: { condition: service_healthy }
+    ports:
+      - "8150:3000"
+    environment:
+      CODE_URL: https://raw.githubusercontent.com/appshop900/tawseel/main/wasel.zip
+      CODE_REV: "2.0.1"
+      DEMO_DATA: "1"
+      PORT: "3000"
+    volumes:
+      - wasel_app:/srv
+      - wasel_secrets:/run/secrets-wasel:ro
+    command:
+      - sh
+      - -c
+      - |
+        # ينزّل الإصدار الجديد ويجهزه جانباً، فإن فشل بقي الإصدار السابق يعمل
+        rm -rf /srv/new; mkdir -p /srv/new
+        if wget -q -T 60 -O /tmp/wasel.zip "$$CODE_URL?t=$$(date +%s)" && unzip -q -o /tmp/wasel.zip -d /srv/new \
+          && cd /srv/new && npm ci --omit=dev --no-audit --no-fund --loglevel=error; then
+          cd / && rm -rf /srv/old && { [ ! -d /srv/app ] || mv /srv/app /srv/old; } && mv /srv/new /srv/app
+        else echo "wasel: update failed, keeping previous version"; fi
+        cd /srv/app || exit 1
+        export APP_SECRET="$$(cat /run/secrets-wasel/app)"
+        export DATABASE_URL="postgres://wasel_owner:$$(cat /run/secrets-wasel/db)@wasel-db:5432/wasel"
+        exec node server/index.js
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 180s
+    logging: *logs
+
+networks:
+  wasel_net:
+
+volumes:
+  wasel_pgdata:
+  wasel_secrets:
+  wasel_app:
