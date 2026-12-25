@@ -56,8 +56,9 @@ services:
       - "8150:3000"
     environment:
       CODE_URL: https://raw.githubusercontent.com/appshop900/tawseel/main/wasel.zip
-      CODE_REV: "3.1.0"
+      CODE_REV: "4.0.0"
       DEMO_DATA: "1"
+      LINK_STATUS_URL: http://wasel-link:2000/quicktunnel
       PORT: "3000"
     volumes:
       - wasel_app:/srv
@@ -82,6 +83,18 @@ services:
       timeout: 5s
       retries: 5
       start_period: 180s
+    logging: *logs
+
+  # رابط مشفر مؤقت حتى يُربط نطاق خاص. لا يفتح أي منفذ على الخادم ولا يمس خادم المواقع.
+  # إن توقف بقي النظام يعمل من المنفذ 8150. عنوانه يظهر في صفحة الدخول.
+  wasel-link:
+    image: cloudflare/cloudflared:2026.12.2
+    container_name: wasel-link
+    restart: unless-stopped
+    networks: [wasel_net]
+    mem_limit: 128m
+    security_opt: ["no-new-privileges:true"]
+    command: ["tunnel", "--no-autoupdate", "--metrics", "0.0.0.0:2000", "--url", "http://wasel-app:3000"]
     logging: *logs
 
 networks:
