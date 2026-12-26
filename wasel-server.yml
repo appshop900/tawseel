@@ -56,7 +56,7 @@ services:
       - "8150:3000"
     environment:
       CODE_URL: https://raw.githubusercontent.com/appshop900/tawseel/main/wasel.zip
-      CODE_REV: "4.0.0"
+      CODE_REV: "5.0.0"
       DEMO_DATA: "1"
       LINK_STATUS_URL: http://wasel-link:2000/quicktunnel
       PORT: "3000"
